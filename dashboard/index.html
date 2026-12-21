@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torino Twin | Traffic observatory</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1420;--card:#132232;--line:#25394b;--muted:#9bb0c2;--ink:#edf5fc;--accent:#59e3c2}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% 0%,#1a3447,var(--bg) 60%);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:clamp(20px,5vw,64px)}header{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}
+.eyebrow{color:var(--accent);font-size:12px;letter-spacing:.18em;text-transform:uppercase;font-weight:700}
+h1{font-size:clamp(38px,7vw,76px);line-height:1.04;letter-spacing:-.06em;margin:22px 0 8px}h2{font-size:20px;margin:0 0 14px}
+p{color:var(--muted);max-width:760px}a{color:var(--accent)}.status{border:1px solid var(--line);border-radius:30px;padding:8px 14px;font-size:13px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:28px 0}
+.card,.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px}
+.metric{font-size:36px;font-weight:650;letter-spacing:-.04em;margin:6px 0}.unit,.small{font-size:13px;color:var(--muted)}
+.panel{margin:16px 0}canvas{width:100%;height:240px;display:block}.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+footer{margin-top:30px;border-top:1px solid var(--line);padding-top:16px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body><main>
+<header><span class="eyebrow">Mobility systems / Torino</span><span class="status" id="status">Loading observations</span></header>
+<h1>Torino Twin</h1>
+<p>Corso Orbassano traffic observatory. Public 5T measurements from three candidate screenlines, with source timestamps and quality checks.</p>
+<div class="grid" id="cards"></div>
+<section class="panel"><h2>Recent traffic flow</h2><div class="legend" id="legend"></div><canvas id="chart" aria-label="Recent flow chart"></canvas><div class="small" id="note">Waiting for source data.</div></section>
+<section class="panel"><h2>Method and scope</h2><p>Flow is reported by 5T in vehicles per hour for a five minute measurement window. Readings are indicative. Missing or rejected observations are not interpolated. The SUMO model is a separate local research model; this page displays observations only.</p><a href="https://github.com/danialhn/torino-twin">Project repository and methodology ↗</a></section>
+<footer>Source: <a href="https://opendata.5t.torino.it/get_fdt">5T public traffic feed</a> · Data owner: Città di Torino · Independent research prototype.</footer>
+</main>
+<script>
+const ids=['40095','40097','40098'], colors=['#59e3c2','#75aaff','#ffbb77'];
+const el=id=>document.getElementById(id);
+function draw(rows){
+ const c=el('chart'),d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*d;c.height=h*d;
+ const g=c.getContext('2d');g.scale(d,d);const L=48,R=12,T=16,B=30;
+ const valid=rows.flatMap(r=>ids.map(id=>r.sensors[id]?.valid?r.sensors[id].flow_veh_h:null)).filter(v=>v!==null);
+ const max=Math.max(100,Math.ceil(Math.max(0,...valid)/100)*100);
+ g.font='11px system-ui';g.fillStyle='#9bb0c2';g.strokeStyle='#25394b';
+ for(let i=0;i<=4;i++){let y=T+(h-T-B)*i/4;g.beginPath();g.moveTo(L,y);g.lineTo(w-R,y);g.stroke();g.fillText(Math.round(max*(1-i/4)),2,y+4)}
+ ids.forEach((id,j)=>{g.strokeStyle=colors[j];g.fillStyle=colors[j];g.lineWidth=2;g.beginPath();let last=false;
+ rows.forEach((r,i)=>{const v=r.sensors[id];if(!v?.valid){last=false;return}const x=L+(w-L-R)*i/Math.max(1,rows.length-1),y=T+(h-T-B)*(1-v.flow_veh_h/max);
+ if(last)g.lineTo(x,y);else g.moveTo(x,y);last=true;});g.stroke();
+ rows.forEach((r,i)=>{const v=r.sensors[id];if(!v?.valid)return;const x=L+(w-L-R)*i/Math.max(1,rows.length-1),y=T+(h-T-B)*(1-v.flow_veh_h/max);g.beginPath();g.arc(x,y,2.4,0,Math.PI*2);g.fill()})});
+ if(rows.length){g.fillStyle='#9bb0c2';g.fillText(new Date(rows[0].start).toLocaleTimeString('en-GB',{timeZone:'Europe/Rome',hour:'2-digit',minute:'2-digit'}),L,h-5);
+ const s=new Date(rows.at(-1).start).toLocaleTimeString('en-GB',{timeZone:'Europe/Rome',hour:'2-digit',minute:'2-digit'});g.fillText(s,w-R-g.measureText(s).width,h-5)}
+}
+let rows=[];
+el('legend').innerHTML=ids.map((id,i)=>'<span><i style="background:'+colors[i]+'"></i>'+id+'</span>').join('');
+async function load(){
+ try{
+  const res=await fetch('./data/history.json?t='+Date.now(),{cache:'no-store'});if(!res.ok)throw Error('Unavailable');
+  const data=await res.json();rows=data.history||[];const latest=rows.at(-1);
+  if(!latest)throw Error('No observations');
+  const age=(Date.now()-new Date(latest.end).getTime())/60000;
+  el('status').textContent=age>20||age< -2?'Source data stale':'Recent source data';
+  el('cards').innerHTML=ids.map((id,i)=>{const v=latest.sensors[id];return '<article class="card"><div class="eyebrow" style="color:'+colors[i]+'">Screenline '+id+'</div><div class="metric">'+(v?.valid?Math.round(v.flow_veh_h):'—')+'</div><div class="unit">vehicles / hour</div><div class="small">Speed: '+(v?.valid?v.speed_kmh.toFixed(1)+' km/h':'unavailable')+'</div></article>'}).join('');
+  el('note').textContent='Source window ends '+new Date(latest.end).toLocaleString('en-GB',{timeZone:'Europe/Rome'})+' (Europe/Rome). Publication is periodic and may be delayed.';
+  draw(rows.slice(-48));
+ }catch(e){el('status').textContent='Feed unavailable';el('note').textContent='No current snapshot available. Please retry later.';draw([])}
+}
+window.addEventListener('resize',()=>draw(rows.slice(-48)));load();setInterval(load,60000);
+</script>
+</body></html>
